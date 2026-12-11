@@ -1,4 +1,5 @@
-// lib/supabase/service.ts — server-only, bypasses RLS
+// Server-only Supabase client. This client bypasses RLS and must never reach browser code.
+import 'server-only'
 import { createClient } from '@supabase/supabase-js'
 
 export function createServiceClient() {
@@ -7,7 +8,7 @@ export function createServiceClient() {
 
   if (!url || !key) {
     throw new Error(
-      'Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in .env.local',
+      'Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in the server environment.',
     )
   }
 

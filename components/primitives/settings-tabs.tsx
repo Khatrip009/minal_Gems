@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 
 const TABS = [
   { href: '/settings',                 label: 'General' },
+  { href: '/settings/email',            label: 'Email & Notifications' },
   { href: '/settings/locations',       label: 'Locations' },
   { href: '/settings/units',           label: 'Units' },
   { href: '/settings/metal',           label: 'Metal & Purity' },

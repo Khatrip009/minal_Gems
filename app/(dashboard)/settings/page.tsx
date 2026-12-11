@@ -13,13 +13,15 @@ import {
   ArrowRight,
   Image as ImageIcon,
   Building2,
-  Users 
+  Users,
+  Mail,
 } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
 const SECTIONS = [
   { href: '/settings/company',           label: 'Company Profile',    icon: Building2,  hint: 'Name, GSTIN, PAN, address, bank, tax defaults' },
+  { href: '/settings/email',             label: 'Email & Notifications', icon: Mail, hint: 'Resend templates, test delivery and email history' },
   { href: '/settings/locations',         label: 'Locations',           icon: MapPin,     hint: 'Store, safe, counter, transit' },
   { href: '/settings/users', label: 'Users & Members', icon: Users, hint: 'Invite staff, set roles, manage access' },
   { href: '/settings/units',             label: 'Units',               icon: Ruler,      hint: 'Weight & length units' },
