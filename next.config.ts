@@ -1,8 +1,14 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
- 
+  images: {
+    remotePatterns: [
+      { protocol: "http", hostname: "files.minalgem.com", pathname: "/**" },
+      { protocol: "https", hostname: "files.minalgem.com", pathname: "/**" },
+      { protocol: "http", hostname: "localhost", port: "4900", pathname: "/**" },
+      { protocol: "https", hostname: "ssfyymkktkjbptyjeafz.supabase.co", pathname: "/storage/v1/object/public/**" },
+    ],
+  },
   turbopack: {
     rules: {
       "*.css": {
@@ -10,10 +16,8 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
-    
   },
-   typescript: {
-    // Ship today. Regenerate Supabase types and fix these properly before you have real customers.
+  typescript: {
     ignoreBuildErrors: true,
   },
 };

@@ -1,21 +1,46 @@
 /**
- * Client for the minalgem-storage service (Express, port 4900 dev / api.minalgems.com prod).
+ * Client for the minalgems_assets service (Express, port 4900 dev / files.minalgem.com prod).
  *
- * Backend routes (routes/storage.js):
- *   POST   /api/v1/upload   — multipart with `file` field, Bearer auth
- *   DELETE /api/v1/delete   — JSON body { url } or { filename }, Bearer auth
+ * Backend routes (routes/index.js):
+ *   POST   /api/v1/upload   — multipart with `folder` + `file` fields, Bearer auth
+ *   DELETE /api/v1/delete   — JSON body { url }, Bearer auth
  */
 
 import { createClient } from '@/lib/supabase/client'
 
-const STORAGE_BASE =
-  process.env.NEXT_STORAGE_URL ?? 'http://localhost:4900'
+function getStorageBase(): string {
+  const raw = (
+    process.env.NEXT_PUBLIC_STORAGE_URL ??
+    process.env.NEXT_STORAGE_URL ??
+    'http://localhost:4900'
+  ).replace(/\/$/, '')
+
+  // Avoid mixed-content errors when the app runs on HTTPS in production
+  if (
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:' &&
+    raw.startsWith('http://') &&
+    !raw.includes('localhost') &&
+    !raw.includes('127.0.0.1')
+  ) {
+    return raw.replace(/^http:\/\//, 'https://')
+  }
+
+  return raw
+}
+
 const UPLOAD_PATH =
-  process.env.NEXT_STORAGE_UPLOAD_PATH ?? '/api/v1/upload'
+  process.env.NEXT_PUBLIC_STORAGE_UPLOAD_PATH ??
+  process.env.NEXT_STORAGE_UPLOAD_PATH ??
+  '/api/v1/upload'
+
 const DELETE_PATH =
-  process.env.NEXT_STORAGE_DELETE_PATH ?? '/api/v1/delete'
+  process.env.NEXT_PUBLIC_STORAGE_DELETE_PATH ??
+  process.env.NEXT_STORAGE_DELETE_PATH ??
+  '/api/v1/delete'
 
 type UploadResponse = {
+  success?: boolean
   url?: string
   path?: string
   filename?: string
@@ -39,21 +64,24 @@ async function getAccessToken(): Promise<string | null> {
 }
 
 /**
- * Upload a single image file. Returns the full public URL.
+ * Upload a single file. Returns the full public URL.
+ * Always sends `folder` before `file` so Multer diskStorage sees `req.body.folder`
+ * and upload.controller.js passes its required folder check.
  */
 export async function uploadImage(
   file: File,
-  folder?: string,
+  folder: string = 'general',
 ): Promise<string> {
+  const storageBase = getStorageBase()
   const formData = new FormData()
+  formData.append('folder', folder.trim() || 'general')
   formData.append('file', file)
-  if (folder) formData.append('folder', folder)
 
   const token = await getAccessToken()
   const headers: Record<string, string> = {}
   if (token) headers['Authorization'] = `Bearer ${token}`
 
-  const res = await fetch(`${STORAGE_BASE}${UPLOAD_PATH}`, {
+  const res = await fetch(`${storageBase}${UPLOAD_PATH}`, {
     method: 'POST',
     body: formData,
     headers,
@@ -79,71 +107,99 @@ export async function uploadImage(
     )
   }
 
-  if (raw.startsWith('http://') || raw.startsWith('https://')) return raw
+  const normalized = raw.replace(/\\/g, '/')
+  if (normalized.startsWith('http://') || normalized.startsWith('https://')) {
+    return normalized
+  }
 
-  const normalizedPath = raw.startsWith('/') ? raw : `/${raw}`
-  return `${STORAGE_BASE}${normalizedPath}`
+  const normalizedPath = normalized.startsWith('/')
+    ? normalized
+    : `/${normalized}`
+  return `${storageBase}${normalizedPath}`
 }
 
 /**
- * Delete an uploaded file via POST-style DELETE.
+ * Delete an uploaded file via DELETE /api/v1/delete.
  * Best-effort — silently no-ops on failure. Orphans are cheap.
  */
 export async function deleteImage(publicUrl: string): Promise<void> {
+  if (!publicUrl) return
+
+  const storageBase = getStorageBase()
+  const fullUrl = resolveAssetUrl(publicUrl)
   const token = await getAccessToken()
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   }
   if (token) headers['Authorization'] = `Bearer ${token}`
 
-  // Derive the relative path from the full URL if possible
-  const base = STORAGE_BASE.replace(/\/$/, '')
-  const relativePath = publicUrl.startsWith(base)
-    ? publicUrl.slice(base.length)
-    : publicUrl
+  const relativePath = fullUrl.startsWith(storageBase)
+    ? fullUrl.slice(storageBase.length)
+    : fullUrl
 
   try {
-    await fetch(`${STORAGE_BASE}${DELETE_PATH}`, {
+    await fetch(`${storageBase}${DELETE_PATH}`, {
       method: 'DELETE',
       headers,
-      // Send both shapes — the controller likely reads one of them
-      body: JSON.stringify({ url: publicUrl, path: relativePath }),
+      body: JSON.stringify({ url: fullUrl, path: relativePath }),
     })
   } catch {
     // Ignore — orphan cleanup is not critical
   }
 }
+
 /**
  * Resolve a stored asset path to an absolute URL the browser can load.
  *
  * Handles all three formats found in product_assets.url:
- *   1. Absolute:       https://api.example.com/products/x.png  → unchanged
- *   2. Root-relative:  /products/x.png                         → STORAGE_BASE + path
- *   3. Bare-relative:  products/x.png  (legacy rows)           → STORAGE_BASE + "/" + path
- *
- * Bare-relative is what your legacy data uses, so `<img src>` against it
- * currently resolves against the page URL and 404s. This normalizes it.
+ *   1. Absolute:       http://files.minalgem.com/products/x.png -> normalized
+ *   2. Root-relative:  /products/x.png                         -> STORAGE_BASE + path
+ *   3. Bare-relative:  products/x.png  (legacy rows)           -> STORAGE_BASE + "/" + path
  */
 export function resolveAssetUrl(raw: string | null | undefined): string {
   if (!raw) return ''
-  const trimmed = raw.trim()
+  const trimmed = raw.trim().replace(/\\/g, '/')
   if (!trimmed) return ''
+
+  const storageBase = getStorageBase()
+
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    if (
+      typeof window !== 'undefined' &&
+      window.location.protocol === 'https:' &&
+      trimmed.startsWith('http://files.minalgem.com')
+    ) {
+      return trimmed.replace(/^http:\/\//, 'https://')
+    }
     return trimmed
   }
-  const base = STORAGE_BASE.replace(/\/$/, '')
-  return trimmed.startsWith('/') ? `${base}${trimmed}` : `${base}/${trimmed}`
+
+  return trimmed.startsWith('/')
+    ? `${storageBase}${trimmed}`
+    : `${storageBase}/${trimmed}`
 }
+
 /**
  * Inverse of resolveAssetUrl: strip the storage base so the DB stores a
  * portable relative path (matching your existing legacy rows).
- * URLs pointing at a *different* host (prod URLs saved from a dev box)
- * are preserved as-is — we don't rewrite what we don't own.
  */
 export function toStoragePath(url: string): string {
-  const base = STORAGE_BASE.replace(/\/$/, '')
-  if (url.startsWith(base)) {
-    return url.slice(base.length).replace(/^\//, '')
+  if (!url) return ''
+  const normalized = url.trim().replace(/\\/g, '/')
+  const storageBase = getStorageBase()
+
+  if (normalized.startsWith(storageBase)) {
+    return normalized.slice(storageBase.length).replace(/^\//, '')
   }
-  return url
+
+  // Also strip http/https variant of the configured host so protocol differences don't leak full URLs into DB
+  const altBase = storageBase.startsWith('https://')
+    ? storageBase.replace(/^https:\/\//, 'http://')
+    : storageBase.replace(/^http:\/\//, 'https://')
+
+  if (normalized.startsWith(altBase)) {
+    return normalized.slice(altBase.length).replace(/^\//, '')
+  }
+
+  return normalized
 }
