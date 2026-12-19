@@ -1,5 +1,5 @@
 /**
- * Client for the minalgems_assets service (Express, port 4900 dev / files.minalgem.com prod).
+ * Client for the minalgems_assets service (Express port 4900 / Caddy files.minalgem.com).
  *
  * Backend routes (routes/index.js):
  *   POST   /api/v1/upload   — multipart with `folder` + `file` fields, Bearer auth
@@ -8,25 +8,41 @@
 
 import { createClient } from '@/lib/supabase/client'
 
+const LEGACY_HOSTS_PATTERN =
+  /^https?:\/\/(storage\.minalgem\.com|api\.minalgems\.com|files\.minalgems\.com|files\.minalgem\.com)(?=\/|$)/i
+
 function getStorageBase(): string {
+  const fallback =
+    process.env.NODE_ENV === 'production'
+      ? 'https://files.minalgem.com'
+      : 'http://localhost:4900'
+
   const raw = (
     process.env.NEXT_PUBLIC_STORAGE_URL ??
     process.env.NEXT_STORAGE_URL ??
-    'http://localhost:4900'
-  ).replace(/\/$/, '')
+    fallback
+  )
+    .trim()
+    .replace(/\/$/, '')
 
-  // Avoid mixed-content errors when the app runs on HTTPS in production
+  // Normalize any legacy host configured in env to files.minalgem.com
+  const normalizedHost = raw.replace(
+    LEGACY_HOSTS_PATTERN,
+    'https://files.minalgem.com',
+  )
+
+  // Avoid mixed-content errors when the page is loaded over HTTPS
   if (
     typeof window !== 'undefined' &&
     window.location.protocol === 'https:' &&
-    raw.startsWith('http://') &&
-    !raw.includes('localhost') &&
-    !raw.includes('127.0.0.1')
+    normalizedHost.startsWith('http://') &&
+    !normalizedHost.includes('localhost') &&
+    !normalizedHost.includes('127.0.0.1')
   ) {
-    return raw.replace(/^http:\/\//, 'https://')
+    return normalizedHost.replace(/^http:\/\//, 'https://')
   }
 
-  return raw
+  return normalizedHost
 }
 
 const UPLOAD_PATH =
@@ -64,8 +80,8 @@ async function getAccessToken(): Promise<string | null> {
 }
 
 /**
- * Upload a single file. Returns the full public URL.
- * Always sends `folder` before `file` so Multer diskStorage sees `req.body.folder`
+ * Upload a single file. Returns the normalized public URL on files.minalgem.com.
+ * Appends `folder` before `file` so Multer diskStorage sees `req.body.folder`
  * and upload.controller.js passes its required folder check.
  */
 export async function uploadImage(
@@ -107,15 +123,7 @@ export async function uploadImage(
     )
   }
 
-  const normalized = raw.replace(/\\/g, '/')
-  if (normalized.startsWith('http://') || normalized.startsWith('https://')) {
-    return normalized
-  }
-
-  const normalizedPath = normalized.startsWith('/')
-    ? normalized
-    : `/${normalized}`
-  return `${storageBase}${normalizedPath}`
+  return resolveAssetUrl(raw)
 }
 
 /**
@@ -149,28 +157,37 @@ export async function deleteImage(publicUrl: string): Promise<void> {
 }
 
 /**
- * Resolve a stored asset path to an absolute URL the browser can load.
+ * Resolve any stored asset path or legacy URL to an absolute URL on the active storage host.
  *
- * Handles all three formats found in product_assets.url:
- *   1. Absolute:       http://files.minalgem.com/products/x.png -> normalized
- *   2. Root-relative:  /products/x.png                         -> STORAGE_BASE + path
- *   3. Bare-relative:  products/x.png  (legacy rows)           -> STORAGE_BASE + "/" + path
+ * Handles:
+ *   1. Legacy hosts:   https://storage.minalgem.com/products/x.png -> https://files.minalgem.com/products/x.png
+ *   2. Dev localhost:  http://localhost:4900/products/x.png        -> https://files.minalgem.com/products/x.png (on HTTPS)
+ *   3. Root-relative:  /products/x.png                             -> https://files.minalgem.com/products/x.png
+ *   4. Bare-relative:  products/x.png                              -> https://files.minalgem.com/products/x.png
+ *   5. External URLs:  https://ssfyymkktkjbptyjeafz.supabase.co/.. -> unchanged
  */
 export function resolveAssetUrl(raw: string | null | undefined): string {
   if (!raw) return ''
-  const trimmed = raw.trim().replace(/\\/g, '/')
+  let trimmed = raw.trim().replace(/\\/g, '/')
   if (!trimmed) return ''
 
   const storageBase = getStorageBase()
 
+  // Rewrite legacy/alias storage domains to the active storageBase
+  trimmed = trimmed.replace(LEGACY_HOSTS_PATTERN, storageBase)
+
+  // Rewrite localhost:4900 URLs when running against a non-localhost storageBase
+  if (
+    !storageBase.includes('localhost') &&
+    /^http:\/\/(localhost|127\.0\.0\.1):4900(?=\/|$)/i.test(trimmed)
+  ) {
+    trimmed = trimmed.replace(
+      /^http:\/\/(localhost|127\.0\.0\.1):4900/i,
+      storageBase,
+    )
+  }
+
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-    if (
-      typeof window !== 'undefined' &&
-      window.location.protocol === 'https:' &&
-      trimmed.startsWith('http://files.minalgem.com')
-    ) {
-      return trimmed.replace(/^http:\/\//, 'https://')
-    }
     return trimmed
   }
 
@@ -180,8 +197,9 @@ export function resolveAssetUrl(raw: string | null | undefined): string {
 }
 
 /**
- * Inverse of resolveAssetUrl: strip the storage base so the DB stores a
- * portable relative path (matching your existing legacy rows).
+ * Inverse of resolveAssetUrl: strip any owned storage base so the DB stores a
+ * portable relative path (e.g. "products/x.png").
+ * External URLs (such as legacy Supabase bucket links) are preserved as-is.
  */
 export function toStoragePath(url: string): string {
   if (!url) return ''
@@ -192,13 +210,14 @@ export function toStoragePath(url: string): string {
     return normalized.slice(storageBase.length).replace(/^\//, '')
   }
 
-  // Also strip http/https variant of the configured host so protocol differences don't leak full URLs into DB
-  const altBase = storageBase.startsWith('https://')
-    ? storageBase.replace(/^https:\/\//, 'http://')
-    : storageBase.replace(/^http:\/\//, 'https://')
+  if (LEGACY_HOSTS_PATTERN.test(normalized)) {
+    return normalized.replace(LEGACY_HOSTS_PATTERN, '').replace(/^\//, '')
+  }
 
-  if (normalized.startsWith(altBase)) {
-    return normalized.slice(altBase.length).replace(/^\//, '')
+  if (/^http:\/\/(localhost|127\.0\.0\.1):4900(?=\/|$)/i.test(normalized)) {
+    return normalized
+      .replace(/^http:\/\/(localhost|127\.0\.0\.1):4900/i, '')
+      .replace(/^\//, '')
   }
 
   return normalized
