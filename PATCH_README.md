@@ -68,3 +68,8 @@ Use staging data and a non-production customer.
 ## Important
 
 The migration and application code are supplied as a patch only. This package has not been applied to the live Supabase project and the application has not been deployed. Do not use it in production until the migration has been reviewed/applied in staging and the end-to-end checks above pass.
+
+
+## Migration 004 — invoice INSERT correction
+
+If migrations 001, 002 and 003 have already been applied, apply only `20261222000400_fix_manual_loose_diamond_invoice_insert.sql`. It fixes the manual invoice INSERT by supplying the `balance` value, and adds `loose_diamond` to the allowed invoice channel constraint used by this workflow. The migration replaces the manual-sale RPC; it does not rewrite prior sales.
