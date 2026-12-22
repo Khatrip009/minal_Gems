@@ -310,6 +310,7 @@ function firstOrSelf<T>(x: T | T[] | null | undefined): T | null {
 
 export default async function InvoicePrintPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>
