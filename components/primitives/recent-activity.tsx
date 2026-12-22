@@ -40,14 +40,16 @@ function hrefFor(row: Row): string | null {
   switch (reference_type) {
     case 'invoice':
       return `/invoices/${reference_id}`
+    // Purchase screens are not present yet; keep the activity visible but non-clickable.
     case 'purchase':
-      return `/purchases/${reference_id}`
+      return null
     case 'return':
     case 'sales_return':
       return `/returns/${reference_id}`
+    // Buyback screens are not present yet; keep the activity visible but non-clickable.
     case 'buyback':
     case 'buyback_intake':
-      return `/buyback/${reference_id}`
+      return null
     case 'craftsman_job':
     case 'job':
       return `/jobs/${reference_id}`

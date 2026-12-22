@@ -31,7 +31,7 @@ export default function DashboardError({
             Try again
           </button>
           <a
-            href="/"
+            href="/dashboard"
             className="rounded-md border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-800 hover:bg-red-100"
           >
             Back to dashboard
