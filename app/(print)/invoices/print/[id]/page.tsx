@@ -1,12 +1,11 @@
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
-import Image from 'next/image'
 import { requireRole } from '@/lib/guard'
 import { amountInWords } from '@/lib/number-to-words'
 import { PrintButton } from './print-button'
 import { ArrowLeft } from 'lucide-react'
 import { resolveAssetUrl } from '@/lib/storage-client'
-import { getCompanySettings, formatAddress } from '@/lib/company-settings'
+import { getCompanySettings } from '@/lib/company-settings'
 
 export const dynamic = 'force-dynamic'
 
@@ -323,7 +322,6 @@ export default async function InvoicePrintPage({
 
   // ★ Load company profile — used in header and signatory
   const company = await getCompanySettings(supabase)
-  const companyAddress = formatAddress(company)
 
   // ── 1. Invoice + customer ───────────────────────────────────────
   const { data: invoice, error: invoiceErr } = await supabase
@@ -641,642 +639,199 @@ export default async function InvoicePrintPage({
     : isInterState
 
   const isVoid = invoice.status === 'voided'
+  const taxRows = Array.from(taxBreakup.entries()).map(([rate, row]) => ({ rate, ...row }))
+  const totalTax = Number(invoice.tax_amount ?? 0)
+  const roundOff = Number(invoice.round_off ?? 0)
+  const grandTotal = Number(invoice.total ?? 0)
+  const totalCarat = items.reduce((sum: number, item: any) => sum + Number(item.stone_carat_total ?? 0), 0)
+  const isLooseDiamondInvoice = invoice.channel === 'loose_diamond' || items.some((item: any) => String(item.hsn_code ?? '') === '71023910')
+  const inrWords = (amount: number) => amountInWords(amount)
+    .replace(/^Rupees\s*/, 'INR ')
+    .replace(/ and Paise (.+) Only$/, ' and $1 paise Only')
+  const amountText = inrWords(grandTotal)
+  const taxText = inrWords(totalTax)
+  const sellerState = company.state_name ?? company.state ?? '—'
+  const sellerStateCode = company.state_code ?? '—'
+  const sellerLines = [company.name, company.address, company.city, company.state, company.pincode].filter(Boolean)
+  const shipName = shippingAddress?.name ?? displayName
+  const shipAddressLines = shippingAddress
+    ? [shippingAddress.line1, shippingAddress.line2, shippingAddress.city, shippingAddress.state, shippingAddress.pincode].filter(Boolean)
+    : displayAddressLines
+  const buyerAddressLines = displayAddressLines
+  const formatPercent = (n: number) => `${Number(n || 0).toFixed(2).replace(/\.00$/, '')}%`
 
   return (
-    <div className="min-h-screen bg-slate-100 print:bg-white font-sans">
-      <style
-        dangerouslySetInnerHTML={{
-          __html: `
+    <div className="min-h-screen bg-slate-100 font-sans text-slate-900 print:bg-white">
+      <style dangerouslySetInnerHTML={{ __html: `
+        @page { size: A4 portrait; margin: 55mm 8mm 8mm; }
+        html, body { margin: 0; padding: 0; }
+        body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .invoice-paper { width: 210mm; min-height: 297mm; margin: 24px auto; background: #fff; box-shadow: 0 2px 18px rgba(0,0,0,.12); }
+        .invoice-content { padding: 0 8mm 8mm; }
+        .tally-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        .tally-table th, .tally-table td { border: 1px solid #333; padding: 2px 4px; vertical-align: top; }
+        .tally-small { font-size: 9px; line-height: 1.18; }
+        .tally-tiny { font-size: 8px; line-height: 1.15; }
+        .no-break { break-inside: avoid; page-break-inside: avoid; }
         @media print {
-          @page { size: A4; margin: 10mm; }
-          html, body { margin: 0; padding: 0; }
-          body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          .invoice-paper { width: auto; min-height: 0; margin: 0; box-shadow: none; }
+          .invoice-content { padding: 0; }
+          .letterhead-space { display: none !important; }
+          .print-hide { display: none !important; }
+          .tally-table { break-inside: auto; }
+          tr, .no-break { break-inside: avoid; page-break-inside: avoid; }
         }
-      `,
-        }}
-      />
+      ` }} />
 
-      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3 shadow-sm print:hidden">
-        <Link
-          href={`/invoices/${invoice.id}`}
-          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900"
-        >
+      <div className="print-hide sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3 shadow-sm">
+        <Link href={`/invoices/${invoice.id}`} className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900">
           <ArrowLeft className="h-4 w-4" /> Back to Invoice
         </Link>
         <PrintButton />
       </div>
 
-      <div className="relative mx-auto my-8 w-full max-w-[210mm] bg-white p-8 text-sm text-slate-900 shadow-xl print:my-0 print:w-full print:max-w-none print:p-0 print:shadow-none">
-        {isVoid && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span className="rotate-[-30deg] text-[140px] font-black uppercase tracking-wider text-rose-500/15">
-              VOID
-            </span>
-          </div>
-        )}
-        {isVoid && (
-          <div className="mb-4 rounded border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900 print:break-inside-avoid">
-            <p className="font-bold">This invoice has been voided.</p>
-            <p className="mt-0.5">
-              Reason: {invoice.void_reason ?? '—'} · Date:{' '}
-              {fmtDate(invoice.voided_at)}
-            </p>
-          </div>
-        )}
+      <main className="invoice-paper relative">
+        {/* Physical letterhead safe zone: intentionally empty for the pre-printed company header. */}
+        <div className="letterhead-space h-[55mm]" aria-label="55 millimetre letterhead printing margin" />
+        <div className="invoice-content tally-small">
+          <div className="mb-1 text-center text-[15px] font-bold">Tax Invoice</div>
+          {isVoid && <div className="no-break mb-2 border border-rose-700 bg-rose-50 p-2 text-rose-800"><strong>VOID INVOICE</strong> · {invoice.void_reason ?? 'No reason supplied'} · {fmtDate(invoice.voided_at)}</div>}
 
-        {/* Header */}
-        <div className="flex items-start justify-between border-b-2 border-slate-800 pb-4">
-          <div className="flex items-center gap-4">
-            <Image
-              src={company.logo_url || '/logo_minalgems.png'}
-              alt={company.name}
-              width={160}
-              height={160}
-              className="w-20 h-20 object-contain"
-              priority
-            />
-            <div>
-              <p className="text-lg font-bold leading-tight text-slate-900">
-                {company.name}
-              </p>
-              <p className="text-[9px] font-semibold text-slate-500 uppercase tracking-widest mt-0.5">
-                Jewellery Manufacturing
-              </p>
-              {companyAddress && (
-                <p className="text-[10px] text-slate-600 mt-1">
-                  {companyAddress}
-                </p>
-              )}
-              {company.phone && (
-                <p className="text-[10px] text-slate-600">{company.phone}</p>
-              )}
-              {(company.gstin || company.pan) && (
-                <p className="text-[10px] font-medium text-slate-600 mt-0.5">
-                  {company.gstin && <>GSTIN: {company.gstin}</>}
-                  {company.gstin && company.pan && ' | '}
-                  {company.pan && <>PAN: {company.pan}</>}
-                </p>
-              )}
-            </div>
-          </div>
-          <div className="text-right">
-            <p className="text-xl font-black tracking-wider text-slate-800">
-              TAX INVOICE
-            </p>
-            <p className="mt-1 font-mono text-base font-bold text-amber-600">
-              {invoice.invoice_number}
-            </p>
-            <p className="text-[10px] font-medium text-slate-500 mt-0.5">
-              Date: {fmtDate(invoice.invoice_date)}
-            </p>
-            {linkedOrder?.order_number && (
-              <p className="text-[10px] font-medium text-slate-500">
-                Order: {linkedOrder.order_number}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Customer + Place of Supply */}
-        <div className="grid grid-cols-2 gap-6 border-b border-slate-300 py-3">
-          <div>
-            <p className="mb-1 text-[9px] font-bold uppercase tracking-wider text-slate-500">
-              Billed To
-            </p>
-            <p className="text-sm font-bold text-slate-900">{displayName}</p>
-            {displayPhone && (
-              <p className="text-[10px] font-medium text-slate-600 mt-0.5">
-                {displayPhone}
-              </p>
-            )}
-            {displayEmail && (
-              <p className="text-[10px] text-slate-600">{displayEmail}</p>
-            )}
-            {hasAddress && (
-              <p className="mt-1 text-[10px] text-slate-600 leading-snug">
-                {displayAddressLines.join(', ')}
-              </p>
-            )}
-            {displayGstin && (
-              <p className="mt-1 font-mono text-[10px] font-medium text-slate-600">
-                GSTIN: {displayGstin}
-              </p>
-            )}
-          </div>
-          <div>
-            <p className="mb-1 text-[9px] font-bold uppercase tracking-wider text-slate-500">
-              Place of Supply
-            </p>
-            <p className="text-sm font-bold text-slate-900">
-              {resolvedPlaceOfSupply ?? '—'}
-            </p>
-          </div>
-        </div>
-
-        {/* Items */}
-        <table className="mt-3 w-full table-fixed border-collapse text-[11px]">
-          <thead>
-            <tr className="border-b-2 border-slate-300 bg-slate-50">
-              <th className="w-[55%] py-1.5 px-2 text-left text-[9px] font-bold uppercase tracking-wide text-slate-600">
-                Item Details
-              </th>
-              <th className="w-[7%] py-1.5 px-1 text-center text-[9px] font-bold uppercase tracking-wide text-slate-600">
-                HSN
-              </th>
-              <th className="w-[11%] py-1.5 px-1 text-right text-[9px] font-bold uppercase tracking-wide text-slate-600">
-                Amount
-              </th>
-              <th className="w-[6%] py-1.5 px-1 text-center text-[9px] font-bold uppercase tracking-wide text-slate-600">
-                Tax
-              </th>
-              <th className="w-[10%] py-1.5 px-1 text-right text-[9px] font-bold uppercase tracking-wide text-slate-600">
-                Tax Amt
-              </th>
-              <th className="w-[11%] py-1.5 px-1 text-right text-[9px] font-bold uppercase tracking-wide text-slate-600">
-                Total
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.length === 0 && (
+          <table className="tally-table">
+            <tbody>
               <tr>
-                <td
-                  colSpan={6}
-                  className="py-6 text-center text-[11px] italic text-rose-700 bg-rose-50"
-                >
-                  ⚠ No items on this invoice.
+                <td className="w-[49%]" rowSpan={2}>
+                  <div className="font-bold">{company.name}</div>
+                  {sellerLines.slice(1).map((line: any, i: number) => <div key={i}>{line}</div>)}
+                  {company.gstin && <div><strong>GSTIN/UIN:</strong> {company.gstin}</div>}
+                  <div><strong>State Name:</strong> {sellerState}, <strong>Code:</strong> {sellerStateCode}</div>
+                  {company.phone && <div><strong>Phone:</strong> {company.phone}</div>}
+                </td>
+                <td className="w-[25.5%]"><div>Invoice No.</div><strong>{invoice.invoice_number}</strong></td>
+                <td className="w-[25.5%]"><div>Dated</div><strong>{fmtDate(invoice.invoice_date)}</strong></td>
+              </tr>
+              <tr>
+                <td><div>Delivery Note</div><div>&nbsp;</div></td>
+                <td><div>Mode/Terms of Payment</div><div>{invoice.payment_status === 'paid' ? 'Paid' : invoice.payment_status === 'partially_paid' ? 'Part payment' : ''}</div></td>
+              </tr>
+              <tr>
+                <td rowSpan={2}>
+                  <div>Consignee (Ship to)</div>
+                  <div className="mt-1 font-bold">{shipName}</div>
+                  {shipAddressLines.map((line: any, i: number) => <div key={i}>{line}</div>)}
+                  {displayGstin && <div><strong>GSTIN/UIN:</strong> {displayGstin}</div>}
+                  <div><strong>State Name:</strong> {shippingAddress?.state ?? customer?.state ?? '—'}{customer?.state ? ', Code: ' + (String(customer.gstin ?? '').slice(0, 2) || '—') : ''}</div>
+                </td>
+                <td><div>Reference No. & Date.</div><div>&nbsp;</div></td>
+                <td><div>Other References</div><div>{linkedOrder?.order_number ?? ''}</div></td>
+              </tr>
+              <tr>
+                <td><div>Buyer's Order No.</div><div>&nbsp;</div></td>
+                <td><div>Dated</div><div>&nbsp;</div></td>
+              </tr>
+              <tr>
+                <td rowSpan={2}>
+                  <div>Buyer (Bill to)</div>
+                  <div className="mt-1 font-bold">{displayName}</div>
+                  {buyerAddressLines.map((line: any, i: number) => <div key={i}>{line}</div>)}
+                  {displayGstin && <div><strong>GSTIN/UIN:</strong> {displayGstin}</div>}
+                  <div><strong>State Name:</strong> {customer?.state ?? resolvedPlaceOfSupply ?? '—'}{customer?.gstin ? ', Code: ' + customer.gstin.slice(0, 2) : ''}</div>
+                </td>
+                <td><div>Dispatch Doc No.</div><div>&nbsp;</div></td>
+                <td><div>Delivery Note Date</div><div>&nbsp;</div></td>
+              </tr>
+              <tr>
+                <td><div>Dispatched through</div><div>&nbsp;</div></td>
+                <td><div>Destination</div><div>{shippingAddress?.city ?? customer?.city ?? ''}</div></td>
+              </tr>
+              <tr>
+                <td className="h-[22px]" />
+                <td colSpan={2}><div>Terms of Delivery</div><div>{invoice.terms ?? ''}</div></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <table className="tally-table mt-0">
+            <colgroup><col style={{ width: '4%' }} /><col style={{ width: '43%' }} /><col style={{ width: '11%' }} /><col style={{ width: '15%' }} /><col style={{ width: '10%' }} /><col style={{ width: '6%' }} /><col style={{ width: '11%' }} /></colgroup>
+            <thead><tr className="text-center"><th>Sl<br/>No.</th><th>Description of Goods</th><th>HSN/SAC</th><th>Quantity</th><th>Rate</th><th>per</th><th>Amount</th></tr></thead>
+            <tbody>
+              {items.map((item: any, index: number) => {
+                const carat = Number(item.stone_carat_total ?? 0)
+                const lineBase = Math.max(0, Number(item.subtotal ?? 0) - Number(item.discount ?? 0))
+                const isDiamondLine = isLooseDiamondInvoice || String(item.hsn_code ?? '') === '71023910'
+                const qty = isDiamondLine && carat > 0 ? carat : 1
+                const rate = qty > 0 ? lineBase / qty : lineBase
+                const details = isDiamondLine ? (item.invoice_item_stones ?? []).map((stone: any) => [stone.shape, stone.color, stone.clarity, stone.cut].filter(Boolean).join(' / ')).filter(Boolean).join('; ') : ''
+                return <tr key={item.id}>
+                  <td className="text-center">{index + 1}</td>
+                  <td><strong>{item.item_description}</strong>{details && <div className="tally-tiny">{details}</div>}</td>
+                  <td className="text-center">{item.hsn_code ?? company.default_hsn ?? '7113'}</td>
+                  <td className="text-right whitespace-nowrap">{isDiamondLine && carat > 0 ? carat.toFixed(3) : '1.000'}</td>
+                  <td className="text-right whitespace-nowrap">{fmtMoney(rate)}</td>
+                  <td className="text-center">{isDiamondLine ? 'carat' : 'pcs'}</td>
+                  <td className="text-right whitespace-nowrap font-semibold">{fmtMoney(lineBase)}</td>
+                </tr>
+              })}
+              <tr>
+                <td colSpan={6} className="h-[35mm] align-bottom">
+                  <div className="flex flex-col items-end gap-0.5 pr-2 font-semibold italic">
+                    {effectiveIsInterState ? <div>IGST</div> : <><div>CGST</div><div>SGST</div></>}
+                    <div>Round Off</div>
+                  </div>
+                </td>
+                <td className="align-bottom text-right font-semibold">
+                  <div className="flex flex-col items-end gap-0.5">
+                    {effectiveIsInterState ? <div>{fmtMoney(storedIgst || totalTax)}</div> : <><div>{fmtMoney(storedCgst || totalTax / 2)}</div><div>{fmtMoney(storedSgst || totalTax - totalTax / 2)}</div></>}
+                    <div>{fmtMoney(Math.abs(roundOff))}{roundOff < 0 ? ' Dr' : ''}</div>
+                  </div>
                 </td>
               </tr>
-            )}
-            {items.map((it: any) => {
-              const designId = it.inventory_item_id
-                ? designIdByInventory.get(it.inventory_item_id) ?? null
-                : null
-              const imageUrl = designId
-                ? designImageMap[designId] ?? null
-                : null
+              <tr className="font-bold"><td colSpan={3} className="text-right">Total</td><td className="text-right">{isLooseDiamondInvoice ? `${totalCarat.toFixed(3)} carat` : `${items.length} pcs`}</td><td /><td /><td className="text-right whitespace-nowrap">₹ {fmtMoney(grandTotal)}</td></tr>
+            </tbody>
+          </table>
 
-              const stones = groupStones(stoneRowsForItem(it))
-              const materials = materialRows(it)
+          <table className="tally-table border-t-0">
+            <tbody><tr><td className="border-t-0"><div className="flex justify-between"><span>Amount Chargeable (in words)</span><span className="italic">E. &amp; O.E</span></div><div className="font-bold">{amountText}</div></td></tr></tbody>
+          </table>
 
-              const metalType = metalTypeLabel(
-                it.metal_type_code,
-                it.metal_purity_code,
-              )
-              const purityCode = it.metal_purity_code as string | null
-              const netWt = fmtWeight(it.net_metal_weight_g)
-              const fineWt = fmtWeight(it.net_fine_weight_g)
-              const rate = Number(it.metal_rate_per_g ?? 0)
-              const metalValue = Number(it.metal_value ?? 0)
-              const stoneValue = Number(it.stone_value ?? 0)
-              const makingAmount = Number(it.making_charge_amount ?? 0)
-              const makingRate = Number(it.making_charge_value ?? 0)
-              const makingType = makingTypeLabel(it.making_charge_type)
-              const wastageAmount = Number(it.wastage_amount ?? 0)
+          <table className="tally-table mt-0 text-center tally-tiny">
+            <thead><tr><th rowSpan={2} className="w-[18%]">HSN/SAC</th><th rowSpan={2} className="w-[19%]">Taxable Value</th>{effectiveIsInterState ? <th colSpan={2}>IGST</th> : <><th colSpan={2}>CGST</th><th colSpan={2}>SGST/UTGST</th></>}<th rowSpan={2}>Total Tax Amount</th></tr><tr>{effectiveIsInterState ? <><th>Rate</th><th>Amount</th></> : <><th>Rate</th><th>Amount</th><th>Rate</th><th>Amount</th></>}</tr></thead>
+            <tbody>
+              {taxRows.map((row) => <tr key={row.rate}><td>{isLooseDiamondInvoice ? '71023910' : (items[0]?.hsn_code ?? '—')}</td><td className="text-right">{fmtMoney(row.taxable)}</td>{effectiveIsInterState ? <><td>{formatPercent(row.rate)}</td><td className="text-right">{fmtMoney(row.igst)}</td></> : <><td>{formatPercent(row.rate / 2)}</td><td className="text-right">{fmtMoney(row.cgst)}</td><td>{formatPercent(row.rate / 2)}</td><td className="text-right">{fmtMoney(row.sgst)}</td></>}<td className="text-right">{fmtMoney(row.total)}</td></tr>)}
+              <tr className="font-bold"><td>Total</td><td className="text-right">{fmtMoney(taxRows.reduce((sum, row) => sum + row.taxable, 0))}</td>{effectiveIsInterState ? <><td /><td className="text-right">{fmtMoney(storedIgst || totalTax)}</td></> : <><td /><td className="text-right">{fmtMoney(storedCgst || totalTax / 2)}</td><td /><td className="text-right">{fmtMoney(storedSgst || totalTax - totalTax / 2)}</td></>}<td className="text-right">{fmtMoney(totalTax)}</td></tr>
+            </tbody>
+          </table>
+          <table className="tally-table border-t-0"><tbody><tr><td className="border-t-0"><strong>Tax Amount (in words):</strong> &nbsp; {taxText}</td></tr></tbody></table>
 
-              const hasMetalDetail =
-                metalType ||
-                purityCode ||
-                netWt ||
-                fineWt ||
-                rate > 0 ||
-                metalValue > 0
-              const hasMakingDetail =
-                makingAmount > 0 || (makingType && makingRate > 0)
-
-              return (
-                <tr
-                  key={it.id}
-                  className="border-b border-slate-200 align-top print:break-inside-avoid"
-                >
-                  <td className="py-2.5 px-2">
-                    <div className="flex gap-2.5">
-                      {imageUrl && (
-                        <div className="h-12 w-12 shrink-0 overflow-hidden rounded border border-slate-200 bg-white">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={imageUrl}
-                            alt=""
-                            className="h-full w-full object-cover"
-                          />
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <p className="font-bold text-slate-900 text-xs">
-                          {it.item_description}
-                        </p>
-
-                        {hasMetalDetail && (
-                          <div className="mt-1.5 rounded border border-slate-100 bg-slate-50/60 px-2 py-1">
-                            <p className="text-[8px] font-bold uppercase tracking-wider text-slate-500">
-                              Metal
-                            </p>
-                            <p className="text-[10px] text-slate-800 font-medium mt-0.5">
-                              {[
-                                metalType,
-                                purityCode,
-                                netWt && `Net ${netWt}`,
-                                fineWt && `Fine ${fineWt}`,
-                                rate > 0 && `@ ₹${fmtMoney(rate)}/g`,
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                              {metalValue > 0 && (
-                                <>
-                                  {' · '}
-                                  <span className="font-bold text-slate-900">
-                                    ₹{fmtMoney(metalValue)}
-                                  </span>
-                                </>
-                              )}
-                            </p>
-                          </div>
-                        )}
-
-                        {stones.length > 0 && (
-                          <div className="mt-1.5 rounded border border-slate-100 bg-slate-50/60 px-2 py-1">
-                            <div className="flex items-center justify-between">
-                              <p className="text-[8px] font-bold uppercase tracking-wider text-slate-500">
-                                Stones
-                              </p>
-                              {stoneValue > 0 && (
-                                <p className="text-[9px] font-bold text-slate-900">
-                                  ₹{fmtMoney(stoneValue)}
-                                </p>
-                              )}
-                            </div>
-                            <table className="mt-0.5 w-full text-[9px] border-collapse">
-                              <thead>
-                                <tr className="text-slate-400 text-left">
-                                  <th className="pr-1 font-semibold">Type</th>
-                                  <th className="pr-1 font-semibold">Shape</th>
-                                  <th className="pr-1 font-semibold">Color</th>
-                                  <th className="pr-1 font-semibold">
-                                    Clarity
-                                  </th>
-                                  <th className="pr-1 font-semibold">Cut</th>
-                                  <th className="pr-1 font-semibold text-right">
-                                    Pcs
-                                  </th>
-                                  <th className="pr-1 font-semibold text-right">
-                                    Carat
-                                  </th>
-                                  <th className="font-semibold text-right">
-                                    Value
-                                  </th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {stones.map((s, i) => (
-                                  <tr
-                                    key={i}
-                                    className="text-slate-700 border-t border-slate-100"
-                                  >
-                                    <td className="pr-1 py-0.5 capitalize">
-                                      {s.type ?? '—'}
-                                    </td>
-                                    <td className="pr-1 py-0.5">
-                                      {s.shape ?? '—'}
-                                    </td>
-                                    <td className="pr-1 py-0.5">
-                                      {s.color ?? '—'}
-                                    </td>
-                                    <td className="pr-1 py-0.5">
-                                      {s.clarity ?? '—'}
-                                    </td>
-                                    <td className="pr-1 py-0.5">
-                                      {s.cut ?? '—'}
-                                    </td>
-                                    <td className="pr-1 py-0.5 text-right tabular">
-                                      {s.pcs}
-                                    </td>
-                                    <td className="pr-1 py-0.5 text-right tabular">
-                                      {fmtCarat(s.carat) ?? '—'}
-                                    </td>
-                                    <td className="py-0.5 text-right tabular font-medium">
-                                      {s.value != null
-                                        ? `₹${fmtMoney(s.value)}`
-                                        : '—'}
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-
-                        {hasMakingDetail && (
-                          <div className="mt-1.5 rounded border border-slate-100 bg-slate-50/60 px-2 py-1">
-                            <p className="text-[8px] font-bold uppercase tracking-wider text-slate-500">
-                              Making
-                            </p>
-                            <p className="text-[10px] text-slate-800 font-medium mt-0.5">
-                              {[
-                                makingType,
-                                makingRate > 0 && `₹${fmtMoney(makingRate)}`,
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                              {makingAmount > 0 && (
-                                <>
-                                  {' = '}
-                                  <span className="font-bold text-slate-900">
-                                    ₹{fmtMoney(makingAmount)}
-                                  </span>
-                                </>
-                              )}
-                            </p>
-                          </div>
-                        )}
-
-                        {wastageAmount > 0 && (
-                          <div className="mt-1.5 rounded border border-slate-100 bg-slate-50/60 px-2 py-1">
-                            <p className="text-[8px] font-bold uppercase tracking-wider text-slate-500">
-                              Wastage
-                            </p>
-                            <p className="text-[10px] text-slate-800 font-medium mt-0.5">
-                              {Number(it.wastage_percent ?? 0) > 0 &&
-                                `${Number(it.wastage_percent).toFixed(2)}% · `}
-                              ₹{fmtMoney(wastageAmount)}
-                            </p>
-                          </div>
-                        )}
-
-                        {materials.length > 0 && (
-                          <div className="mt-1.5 rounded border border-slate-100 bg-slate-50/60 px-2 py-1">
-                            <p className="text-[8px] font-bold uppercase tracking-wider text-slate-500">
-                              Materials
-                            </p>
-                            <ul className="mt-0.5 space-y-0.5 text-[10px] text-slate-700">
-                              {materials.map((m, i) => (
-                                <li
-                                  key={i}
-                                  className="flex justify-between gap-2"
-                                >
-                                  <span>
-                                    • {m.name} × {m.qty} {m.unit}
-                                    {m.rate > 0 && (
-                                      <span className="text-slate-500">
-                                        {' '}
-                                        @ ₹{fmtMoney(m.rate)}
-                                      </span>
-                                    )}
-                                  </span>
-                                  {m.value > 0 && (
-                                    <span className="tabular font-medium text-slate-900">
-                                      ₹{fmtMoney(m.value)}
-                                    </span>
-                                  )}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-
-                        {it.notes && (
-                          <p className="mt-1 text-[10px] italic text-slate-500">
-                            {it.notes}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </td>
-                  <td className="py-2.5 px-1 text-center font-mono text-[10px] text-slate-600">
-                    {it.hsn_code ?? company.default_hsn ?? '7113'}
-                  </td>
-                  <td className="py-2.5 px-1 text-right tabular font-medium whitespace-nowrap">
-                    Rs. {fmtMoney(it.subtotal)}
-                  </td>
-                  <td className="py-2.5 px-1 text-center font-medium">
-                    {Number(it.tax_rate).toFixed(0)}%
-                  </td>
-                  <td className="py-2.5 px-1 text-right tabular font-medium whitespace-nowrap">
-                    Rs. {fmtMoney(it.tax_amount)}
-                  </td>
-                  <td className="py-2.5 px-1 text-right tabular font-bold text-slate-900 whitespace-nowrap">
-                    Rs. {fmtMoney(it.total)}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-
-        {itemsErr && (
-          <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-[10px] text-amber-900">
-            <strong>Items query:</strong> {itemsErr.message}
-          </div>
-        )}
-
-        {/* Gold Exchange */}
-        {goldPayments.length > 0 && (
-          <div className="mt-4 rounded-lg border-2 border-amber-200 bg-amber-50 overflow-hidden print:break-inside-avoid">
-            <div className="bg-amber-100 px-3 py-1 border-b border-amber-200">
-              <h3 className="text-[10px] font-bold uppercase tracking-wider text-amber-900 flex items-center gap-2">
-                <span className="text-base leading-none">⚖️</span> Gold Taken in Exchange
-              </h3>
-            </div>
-            <div className="p-2 space-y-1.5">
-              {goldPayments.map((gp: any, idx: number) => {
-                const gb = (goldBuys ?? [])[idx]
-                const purity = gb?.metal_lots?.metal_purities
-                const gross = Number(gb?.gross_weight_change_g ?? 0)
-                const fine = Number(gb?.fine_weight_change_g ?? 0)
-                const rate = Number(gb?.metal_lots?.rate_per_gram ?? 0)
-                const hasDetails = gross > 0 || rate > 0
-                return (
-                  <div
-                    key={gp.id}
-                    className="rounded border border-amber-200 bg-white/60 p-2"
-                  >
-                    <div className="flex justify-between items-start gap-3">
-                      <div className="flex-1">
-                        {hasDetails ? (
-                          <p className="font-bold text-amber-900 text-[11px]">
-                            {gross.toFixed(3)} g
-                            {purity?.code ? ` · ${purity.code}` : ''}
-                            {rate > 0 ? ` · @ ₹${fmtMoney(rate)}/g` : ''}
-                          </p>
-                        ) : (
-                          <p className="font-bold text-amber-900 text-[11px]">
-                            {gp.reference ?? 'Gold exchange'}
-                          </p>
-                        )}
-                        <p className="text-[10px] text-amber-700 mt-0.5">
-                          {fine > 0 && (
-                            <>
-                              Fine weight:{' '}
-                              <strong>{fine.toFixed(3)} g</strong>
-                              {' · '}
-                            </>
-                          )}
-                          Recorded on {fmtDate(gp.payment_date)}
-                        </p>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <p className="font-bold text-sm text-amber-900 whitespace-nowrap">
-                          Rs. {fmtMoney(gp.amount)}
-                        </p>
-                        <p className="text-[9px] uppercase tracking-wide text-amber-700">
-                          Exchange value
-                        </p>
-                      </div>
-                    </div>
+          <table className="tally-table mt-0">
+            <tbody>
+              <tr>
+                <td className="w-[50%] align-bottom" rowSpan={2}>
+                  <div className="font-semibold underline">Company's PAN</div>
+                  <div className="font-bold">{company.pan ?? '—'}</div>
+                  <div className="mt-2 font-semibold underline">Declaration</div>
+                  <p>We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</p>
+                </td>
+                <td className="w-[50%]">
+                  <div className="font-semibold">Company's Bank Details</div>
+                  <div className="grid grid-cols-[34%_66%] gap-y-0.5">
+                    <span>Bank Name</span><strong>: {company.bank_name ?? '—'}</strong>
+                    <span>A/c No.</span><strong>: {company.bank_account ?? '—'}</strong>
+                    <span>Branch &amp; IFS Code</span><strong>: {[company.bank_branch, company.bank_ifsc].filter(Boolean).join(' & ') || '—'}</strong>
                   </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Totals + Tax breakup */}
-        <div className="mt-4 flex justify-between items-start gap-6">
-          <div className="flex-1">
-            {taxBreakup.size > 0 && (
-              <>
-                <p className="mb-1.5 text-[9px] font-bold uppercase tracking-wider text-slate-500">
-                  Tax Breakup
-                </p>
-                <table className="w-full border-collapse text-[11px]">
-                  <thead>
-                    <tr className="border-b border-slate-300">
-                      <th className="py-1 text-left font-semibold text-slate-600">
-                        Rate
-                      </th>
-                      <th className="py-1 text-right font-semibold text-slate-600">
-                        Taxable
-                      </th>
-                      {effectiveIsInterState ? (
-                        <th className="py-1 text-right font-semibold text-slate-600">
-                          IGST
-                        </th>
-                      ) : (
-                        <>
-                          <th className="py-1 text-right font-semibold text-slate-600">
-                            CGST
-                          </th>
-                          <th className="py-1 text-right font-semibold text-slate-600">
-                            SGST
-                          </th>
-                        </>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {Array.from(taxBreakup.entries()).map(([rate, t]) => (
-                      <tr key={rate} className="border-b border-slate-200">
-                        <td className="py-1 font-bold">{rate}%</td>
-                        <td className="py-1 text-right tabular font-medium whitespace-nowrap">
-                          Rs. {fmtMoney(t.taxable)}
-                        </td>
-                        {effectiveIsInterState ? (
-                          <td className="py-1 text-right tabular font-medium whitespace-nowrap">
-                            Rs. {fmtMoney(t.igst)}
-                          </td>
-                        ) : (
-                          <>
-                            <td className="py-1 text-right tabular font-medium whitespace-nowrap">
-                              Rs. {fmtMoney(t.cgst)}
-                            </td>
-                            <td className="py-1 text-right tabular font-medium whitespace-nowrap">
-                              Rs. {fmtMoney(t.sgst)}
-                            </td>
-                          </>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </>
-            )}
-          </div>
-
-          <div className="w-[260px] shrink-0 rounded-lg border border-slate-300 bg-slate-50 p-3 text-[11px] shadow-sm">
-            <div className="flex justify-between py-0.5">
-              <span className="text-slate-600 font-medium">Subtotal</span>
-              <span className="tabular font-bold whitespace-nowrap">
-                Rs. {fmtMoney(invoice.subtotal)}
-              </span>
-            </div>
-            <div className="flex justify-between py-0.5">
-              <span className="text-slate-600 font-medium">Tax</span>
-              <span className="tabular font-bold whitespace-nowrap">
-                Rs. {fmtMoney(invoice.tax_amount)}
-              </span>
-            </div>
-            {Number(invoice.discount) > 0 && (
-              <div className="flex justify-between py-0.5 text-rose-700">
-                <span className="font-medium">Discount</span>
-                <span className="tabular font-bold whitespace-nowrap">
-                  − Rs. {fmtMoney(invoice.discount)}
-                </span>
-              </div>
-            )}
-            <div className="mt-1.5 flex justify-between border-t border-slate-300 pt-1.5 text-sm font-bold text-slate-900">
-              <span>Invoice Total</span>
-              <span className="tabular whitespace-nowrap">
-                Rs. {fmtMoney(invoice.total)}
-              </span>
-            </div>
-            {totalGoldValue > 0 && (
-              <div className="mt-1 flex justify-between py-0.5 font-medium text-amber-800">
-                <span>Paid via gold exchange</span>
-                <span className="tabular whitespace-nowrap">
-                  − Rs. {fmtMoney(totalGoldValue)}
-                </span>
-              </div>
-            )}
-            {cashPaid > 0 && (
-              <div className="mt-0.5 flex justify-between py-0.5 font-medium text-slate-700">
-                <span>Paid (cash / card / UPI)</span>
-                <span className="tabular whitespace-nowrap">
-                  − Rs. {fmtMoney(cashPaid)}
-                </span>
-              </div>
-            )}
-            {amountPaid > 0 && (
-              <div className="mt-0.5 flex justify-between py-0.5 text-[10px] font-semibold text-emerald-700 border-t border-slate-200 pt-1.5">
-                <span>Total paid</span>
-                <span className="tabular whitespace-nowrap">
-                  Rs. {fmtMoney(amountPaid)}
-                </span>
-              </div>
-            )}
-            <div className="mt-1.5 flex justify-between border-t-2 border-slate-300 pt-1.5 text-base font-black text-amber-800">
-              <span>Balance Due</span>
-              <span className="tabular whitespace-nowrap">
-                Rs. {fmtMoney(balance)}
-              </span>
-            </div>
-          </div>
+                </td>
+              </tr>
+              <tr>
+                <td className="h-[25mm] align-bottom text-right">
+                  <div className="mb-8 font-semibold">for {company.name}</div>
+                  <div className="border-t border-slate-500 pt-1">Authorised Signatory</div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div className="mt-2 text-center tally-tiny">This is a Computer Generated Invoice</div>
         </div>
-
-        <p className="mt-3 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-medium italic text-slate-700">
-          {amountInWords(Number(invoice.total))}
-        </p>
-
-        <div className="mt-10 grid grid-cols-2 gap-12 pt-4 print:break-inside-avoid">
-          <div>
-            <div className="h-10 border-b border-slate-400" />
-            <p className="mt-1.5 text-[10px] font-bold text-slate-600">
-              Customer Signature
-            </p>
-          </div>
-          <div className="text-right">
-            <div className="h-10 border-b border-slate-400" />
-            <p className="mt-1.5 text-xs font-bold text-slate-800">
-              For {company.name}
-            </p>
-            <p className="text-[10px] font-medium text-slate-500">
-              Authorised Signatory
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-4 border-t border-slate-200 pt-2 text-center text-[9px] font-medium text-slate-400">
-          This is a computer-generated invoice. No physical signature required.
-        </div>
-      </div>
+      </main>
     </div>
   )
 }

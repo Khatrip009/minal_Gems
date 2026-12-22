@@ -32,6 +32,7 @@ export const NAV: NavSection[] = [
     title: 'Sell',
     items: [
       { label: 'POS (New Invoice)', href: '/invoices/new', roles: ALL_STAFF },
+      { label: 'Loose Diamond Sales', href: '/loose-diamond-sales', roles: ['admin', 'manager', 'sales', 'accountant'] },
       { label: 'Invoices',          href: '/invoices',     roles: ALL_STAFF },
       { label: 'Online Orders',     href: '/orders',       roles: ALL_STAFF },
       { label: 'Returns',           href: '/returns',      roles: ALL_STAFF },

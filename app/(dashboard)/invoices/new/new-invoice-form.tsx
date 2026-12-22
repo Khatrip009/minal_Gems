@@ -352,6 +352,10 @@ export function NewInvoiceForm({
 
     if (!customerId) return toast.error('Select a customer')
     if (items.length === 0) return toast.error('Add at least one item')
+    const looseDiamondLine = items.find((i) => /\bloose\s+(diamond|stone)s?\b/i.test(i.description))
+    if (looseDiamondLine) {
+      return toast.error('Loose diamonds must be sold from Loose Diamond Sales. They are disabled in the general POS.')
+    }
     const badLine = items.find((i) => !(Number(i.sale_price) > 0))
     if (badLine)
       return toast.error(
@@ -546,7 +550,7 @@ export function NewInvoiceForm({
     <form onSubmit={submit} className="space-y-6 pb-24 lg:pb-6">
       <PageHeader
         title="New Invoice"
-        description="Create a GST invoice for one or more pieces."
+        description="Create a GST invoice for finished jewellery. Loose diamonds are sold separately from Loose Diamond Sales."
         backHref="/invoices"
         backLabel="Back to invoices"
       />

@@ -48,7 +48,7 @@ export default async function NewInvoicePage({
     supabase
       .from('inventory_items')
       .select(
-        `*, metal_purities(code, metal_type_id), product_variants(product_designs(id, name, design_code))`,
+        `*, metal_purities(code, metal_type_id), product_variants(pos_enabled, product_designs(id, name, design_code, product_type, pos_enabled))`,
       )
       .eq('status', 'available')
       .order('inventory_tag'),
@@ -88,12 +88,12 @@ export default async function NewInvoicePage({
   const fallbackDesignIds = Object.values(jobDesignMap).filter(Boolean)
   const fallbackDesignMap: Record<
     string,
-    { id: string; name: string; design_code: string }
+    { id: string; name: string; design_code: string; product_type: string; pos_enabled: boolean }
   > = {}
   if (fallbackDesignIds.length > 0) {
     const { data: fallbackDesigns } = await supabase
       .from('product_designs')
-      .select('id, name, design_code')
+      .select('id, name, design_code, product_type, pos_enabled')
       .in('id', fallbackDesignIds)
     for (const d of fallbackDesigns ?? []) fallbackDesignMap[d.id] = d
   }
@@ -418,13 +418,20 @@ export default async function NewInvoicePage({
     return {
       ...item,
       design_name: design?.name || null,
+      design_type: design?.product_type ?? null,
+      design_pos_enabled: design?.pos_enabled ?? true,
+      variant_pos_enabled: item.product_variants?.pos_enabled ?? true,
       image_url: design?.id
         ? resolveAssetUrl(designImageMap[design.id] ?? '')
         : null,
       metal_display: `${metalTypeName} ${item.metal_purities?.code || ''}`.trim(),
       stone_lines: stoneLinesByItem[item.id] ?? [],
     }
-  })
+  }).filter((item) =>
+    item.design_type !== 'loose_stone' &&
+    item.design_pos_enabled !== false &&
+    item.variant_pos_enabled !== false
+  )
 
   const { data: purities } = await supabase
     .from('metal_purities')
