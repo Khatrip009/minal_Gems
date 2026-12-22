@@ -74,7 +74,7 @@ export default async function LooseDiamondSalesPage() {
                     <td className="px-4 py-3"><Link className="font-semibold text-brand-700 hover:underline" href={`/loose-diamond-sales/${sale.id}`}>{sale.sale_number}</Link><div className="text-xs text-fg-muted">{date(sale.sale_date)}</div></td>
                     <td className="px-4 py-3"><div className="font-medium">{customer?.name ?? 'Customer'}</div><div className="text-xs text-fg-muted">{customer?.phone ?? ''}</div></td>
                     <td className="px-4 py-3"><div className="text-xs font-semibold uppercase text-fg-muted">{sale.sale_mode ?? 'tracked'}</div>{stones.length} line(s)<div className="max-w-[220px] truncate text-xs text-fg-muted">{stones.map((s: any) => s.line_type === 'manual' ? s.description_snapshot : s.inventory_tag_snapshot).join(', ')}</div></td>
-                    <td className="px-4 py-3 text-right tabular-nums">{carats.toFixed(3)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{carats.toFixed(sale.sale_mode === 'manual' ? 2 : 3)}</td>
                     <td className="px-4 py-3 text-right font-semibold tabular-nums">{money(sale.total)}</td>
                     <td className="px-4 py-3 text-right tabular-nums">{money(invoice?.amount_paid)}</td>
                     <td className="px-4 py-3 text-right tabular-nums">{money(invoice?.balance)}</td>

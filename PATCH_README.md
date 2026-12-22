@@ -17,6 +17,7 @@ This is a source overlay for the Minal Gems repository, not a replacement applic
 
 - `supabase/migrations/20261222000100_loose_diamond_sales.sql`
 - `supabase/migrations/20261222000200_manual_loose_diamond_sales.sql`
+- `supabase/migrations/20261222000300_manual_quantity_two_decimals.sql`
 - `app/(dashboard)/invoices/new/page.tsx`
 - `app/(dashboard)/invoices/new/new-invoice-form.tsx`
 - `app/(dashboard)/loose-diamond-sales/page.tsx`
@@ -33,7 +34,7 @@ This is a source overlay for the Minal Gems repository, not a replacement applic
 1. Take a current database backup and apply this first in a staging Supabase project.
 2. Copy the overlay files into the matching paths in the existing repository. Do not replace the rest of the application with this ZIP.
 3. Review the HSN and GST defaults before production use. The natural-diamond HSN `71023910` and 1.5% GST default mirror the supplied invoice example; they are not a determination of the correct tax treatment for every stone category, transaction or place of supply. In particular, verify the correct HSN/tax treatment for lab-grown diamonds with the company's tax adviser.
-4. Apply the migrations in filename order using the project's normal migration deployment procedure (`supabase db push`) or the Supabase SQL Editor against the intended project. The second migration extends the first one; do not apply it without the first migration. Confirm the target project before running them.
+4. Apply the migrations in filename order using the project's normal migration deployment procedure (`supabase db push`) or the Supabase SQL Editor against the intended project. The second migration extends the first one; the third migration updates the manual-entry quantity rule for databases where the first two migrations have already been applied. Do not apply the second or third migration without the first migration. Confirm the target project before running them.
 5. Install dependencies in the normal CI/development environment, then run `npm run lint` and `npm run build`.
 
 ## End-to-end test plan
@@ -52,7 +53,7 @@ Use staging data and a non-production customer.
 
 ## Manual-entry behavior and tax note
 
-- Manual quantity is entered in **carats** and the rate is **per carat**, matching the supplied invoice example. Each manual row has its own GST percentage and HSN field. Multiple manual lines can be added to one invoice.
+- Manual quantity is entered in **carats with a maximum of 2 decimal places** and the rate is **per carat**, matching the required client workflow and supplied invoice example. Values such as `149.41` are accepted; values with 3 or more decimal places are rejected in both the form and the database RPC. The invoice, sale-detail and register outputs also display manual quantities to 2 decimals. Existing tracked-inventory carat precision is unchanged. Tracked inventory carat precision remains unchanged. Each manual row has its own GST percentage and HSN field. Multiple manual lines can be added to one invoice.
 - The database recalculates all amounts from the submitted quantity, rate and tax rate; client-side totals are only a preview.
 - Manual rows are explicitly marked `line_type = 'manual'` and the sale is marked `sale_mode = 'manual'`. No stone tag, certificate or 4C record is invented.
 - Manual sales do not update `stone_items`, `stone_lots` or stock ledgers. They do not create COGS because there is no selected inventory cost. Use tracked inventory mode whenever the stock already exists in the ERP.

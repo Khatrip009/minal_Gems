@@ -128,8 +128,11 @@ export function LooseDiamondSaleForm({ customers, stones, showCosts, loadError }
       if (Number(taxRate) < 0 || Number(taxRate) > 100) return toast.error('Enter a valid GST rate')
     } else {
       if (manualLines.length === 0) return toast.error('Add at least one manual diamond line')
-      if (manualCalculated.some((line) => !line.description.trim() || !(line.quantityValue > 0) || !(line.rateValue > 0) || line.taxRateValue < 0 || line.taxRateValue > 100)) {
-        return toast.error('Complete every manual line with description, quantity, rate and a valid GST rate')
+      if (manualLines.some((line) => !/^[0-9]+(?:\.[0-9]{1,2})?$/.test(line.quantity.trim()) || Number(line.quantity) <= 0 || Number(line.quantity) > 999999.99)) {
+        return toast.error('Enter a valid quantity in carats with up to 2 decimal places for each manual diamond line')
+      }
+      if (manualCalculated.some((line) => !line.description.trim() || !(line.rateValue > 0) || line.taxRateValue < 0 || line.taxRateValue > 100)) {
+        return toast.error('Complete every manual line with description, rate and a valid GST rate')
       }
       if (manualLines.some((line) => !/^\d{4,8}$/.test(line.hsnCode.trim()))) return toast.error('HSN must contain 4 to 8 digits')
     }
@@ -218,7 +221,7 @@ export function LooseDiamondSaleForm({ customers, stones, showCosts, loadError }
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
               <label className="text-xs font-medium text-fg-muted sm:col-span-2 lg:col-span-2">Description<input required maxLength={250} value={line.description} onChange={(e) => updateManualLine(line.id, { description: e.target.value })} className={inputClass} placeholder="Natural Cut & Polish Diamond" /></label>
               <label className="text-xs font-medium text-fg-muted">Diamond type<select value={line.category} onChange={(e) => updateManualLine(line.id, { category: e.target.value as ManualLine['category'] })} className={inputClass}><option value="diamond">Natural diamond</option><option value="lab_grown">Lab-grown diamond</option></select></label>
-              <label className="text-xs font-medium text-fg-muted">Quantity (carat)<input required type="number" min="0.0001" step="0.001" value={line.quantity} onChange={(e) => updateManualLine(line.id, { quantity: e.target.value })} className={inputClass} placeholder="149.410" /></label>
+              <label className="text-xs font-medium text-fg-muted">Quantity (carat, 2 decimals)<input required type="number" min="0.01" max="999999.99" step="0.01" value={line.quantity} onChange={(e) => { const value = e.target.value; if (value === '' || /^\d*(?:\.\d{0,2})?$/.test(value)) updateManualLine(line.id, { quantity: value }) }} className={inputClass} placeholder="149.41" /></label>
               <label className="text-xs font-medium text-fg-muted">Rate / carat (₹)<input required type="number" min="0.01" step="0.01" value={line.rate} onChange={(e) => updateManualLine(line.id, { rate: e.target.value })} className={inputClass} placeholder="13500.00" /></label>
               <label className="text-xs font-medium text-fg-muted">GST (%)<input required type="number" min="0" max="100" step="0.01" value={line.taxRate} onChange={(e) => updateManualLine(line.id, { taxRate: e.target.value })} className={inputClass} /></label>
               <label className="text-xs font-medium text-fg-muted">HSN / SAC<input required inputMode="numeric" maxLength={8} value={line.hsnCode} onChange={(e) => updateManualLine(line.id, { hsnCode: e.target.value.replace(/\D/g, '').slice(0, 8) })} className={inputClass} /></label>

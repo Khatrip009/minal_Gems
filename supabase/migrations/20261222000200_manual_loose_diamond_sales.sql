@@ -96,7 +96,7 @@ DECLARE
   v_description text;
   v_category text;
   v_hsn text;
-  v_quantity numeric(14,4);
+  v_quantity numeric;
   v_rate numeric(14,2);
   v_tax_rate numeric(5,2);
   v_line_subtotal numeric(14,2);
@@ -175,9 +175,9 @@ BEGIN
     IF v_category NOT IN ('diamond','lab_grown') THEN
       RAISE EXCEPTION 'Manual line category must be natural diamond or lab-grown diamond.';
     END IF;
-    IF v_quantity IS NULL OR v_quantity <= 0 OR v_quantity > 999999.9999
-       OR v_quantity <> ROUND(v_quantity, 3) THEN
-      RAISE EXCEPTION 'Enter a valid quantity in carats (up to 3 decimal places) for %.', v_description;
+    IF v_quantity IS NULL OR v_quantity <= 0 OR v_quantity > 999999.99
+       OR v_quantity <> ROUND(v_quantity, 2) THEN
+      RAISE EXCEPTION 'Enter a valid quantity in carats (up to 2 decimal places) for %.', v_description;
     END IF;
     IF v_rate IS NULL OR v_rate <= 0 THEN
       RAISE EXCEPTION 'Enter a selling rate per carat greater than zero for %.', v_description;

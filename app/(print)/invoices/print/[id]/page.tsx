@@ -644,6 +644,7 @@ export default async function InvoicePrintPage({
   const roundOff = Number(invoice.round_off ?? 0)
   const grandTotal = Number(invoice.total ?? 0)
   const totalCarat = items.reduce((sum: number, item: any) => sum + Number(item.stone_carat_total ?? 0), 0)
+  const isManualLooseDiamondInvoice = items.length > 0 && items.every((item: any) => Array.isArray(item.stone_details) && item.stone_details.some((detail: any) => detail.line_type === 'manual'))
   const isLooseDiamondInvoice = invoice.channel === 'loose_diamond' || items.some((item: any) => String(item.hsn_code ?? '') === '71023910')
   const inrWords = (amount: number) => amountInWords(amount)
     .replace(/^Rupees\s*/, 'INR ')
@@ -759,6 +760,7 @@ export default async function InvoicePrintPage({
                 const carat = Number(item.stone_carat_total ?? 0)
                 const lineBase = Math.max(0, Number(item.subtotal ?? 0) - Number(item.discount ?? 0))
                 const isDiamondLine = isLooseDiamondInvoice || String(item.hsn_code ?? '') === '71023910'
+                const isManualDiamondLine = Array.isArray(item.stone_details) && item.stone_details.some((detail: any) => detail.line_type === 'manual')
                 const qty = isDiamondLine && carat > 0 ? carat : 1
                 const rate = qty > 0 ? lineBase / qty : lineBase
                 const details = isDiamondLine ? (item.invoice_item_stones ?? []).map((stone: any) => [stone.shape, stone.color, stone.clarity, stone.cut].filter(Boolean).join(' / ')).filter(Boolean).join('; ') : ''
@@ -766,7 +768,7 @@ export default async function InvoicePrintPage({
                   <td className="text-center">{index + 1}</td>
                   <td><strong>{item.item_description}</strong>{details && <div className="tally-tiny">{details}</div>}</td>
                   <td className="text-center">{item.hsn_code ?? company.default_hsn ?? '7113'}</td>
-                  <td className="text-right whitespace-nowrap">{isDiamondLine && carat > 0 ? carat.toFixed(3) : '1.000'}</td>
+                  <td className="text-right whitespace-nowrap">{isDiamondLine && carat > 0 ? carat.toFixed(isManualDiamondLine ? 2 : 3) : '1.000'}</td>
                   <td className="text-right whitespace-nowrap">{fmtMoney(rate)}</td>
                   <td className="text-center">{isDiamondLine ? 'carat' : 'pcs'}</td>
                   <td className="text-right whitespace-nowrap font-semibold">{fmtMoney(lineBase)}</td>
@@ -786,7 +788,7 @@ export default async function InvoicePrintPage({
                   </div>
                 </td>
               </tr>
-              <tr className="font-bold"><td colSpan={3} className="text-right">Total</td><td className="text-right">{isLooseDiamondInvoice ? `${totalCarat.toFixed(3)} carat` : `${items.length} pcs`}</td><td /><td /><td className="text-right whitespace-nowrap">₹ {fmtMoney(grandTotal)}</td></tr>
+              <tr className="font-bold"><td colSpan={3} className="text-right">Total</td><td className="text-right">{isLooseDiamondInvoice ? `${totalCarat.toFixed(isManualLooseDiamondInvoice ? 2 : 3)} carat` : `${items.length} pcs`}</td><td /><td /><td className="text-right whitespace-nowrap">₹ {fmtMoney(grandTotal)}</td></tr>
             </tbody>
           </table>
 
