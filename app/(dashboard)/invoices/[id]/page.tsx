@@ -6,7 +6,6 @@ import { InvoicePdfButton } from './invoice-pdf-button'
 import { amountInWords } from '@/lib/number-to-words'
 import {
   ArrowLeft,
-  Printer,
   Scale,
   Gem,
   AlertCircle,
@@ -525,14 +524,7 @@ export default async function InvoiceDetailPage({
   )
 
   // Print URLs — adjust if your print/receipt routes live elsewhere
-  const printInvoiceUrl = `/invoice-print/${invoice.id}`
-  const printReceiptUrl = `/invoice-print/${invoice.id}/receipt`
-
-  // Items for the PDF button — attach image_url
-  const pdfItems = items.map((it) => ({
-    ...it,
-    image_url: imageByItem.get(it.id) ?? null,
-  }))
+  const printReceiptUrl = `/invoices/print/${invoice.id}?view=receipt`
 
   return (
     <div className="space-y-6">
@@ -579,20 +571,7 @@ export default async function InvoiceDetailPage({
                 <Receipt className="h-3.5 w-3.5" /> Print receipt
               </a>
             )}
-            <a
-              href={printInvoiceUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-slate-50"
-            >
-              <Printer className="h-3.5 w-3.5" /> Print invoice
-            </a>
-            <InvoicePdfButton
-              invoice={{
-                ...invoice,
-                items: pdfItems,
-              }}
-            />
+            <InvoicePdfButton invoice={{ id: invoice.id }} />
           </div>
         </div>
         <p className="mt-1 text-sm text-slate-500">

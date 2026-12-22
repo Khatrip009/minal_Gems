@@ -1,6 +1,7 @@
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
+import { createClient } from '@/lib/supabase/server'
+import { createServiceClient } from '@/lib/supabase/service'
 import Link from 'next/link'
-import { requireRole } from '@/lib/guard'
 import { amountInWords } from '@/lib/number-to-words'
 import { PrintButton } from './print-button'
 import { ArrowLeft } from 'lucide-react'
@@ -311,14 +312,51 @@ export default async function InvoicePrintPage({
   params,
 }: {
   params: Promise<{ id: string }>
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>
 }) {
-  const { id } = await params
-  const { supabase } = await requireRole([
-    'admin',
-    'manager',
-    'sales',
-    'accountant',
-  ])
+  const [{ id }, query] = await Promise.all([params, searchParams])
+  const requestedView = Array.isArray(query.view) ? query.view[0] : query.view
+  const includePaymentSummary = requestedView === 'receipt'
+
+  // One canonical invoice renderer is shared by staff and the owning customer.
+  // Customers are switched to the service client only after ownership is proven.
+  const sessionClient = await createClient()
+  const { data: { user }, error: authError } = await sessionClient.auth.getUser()
+  if (authError || !user) {
+    redirect(`/login?next=${encodeURIComponent(`/invoices/print/${id}`)}`)
+  }
+
+  const { data: profile, error: profileError } = await sessionClient
+    .from('profiles')
+    .select('role, is_active, customer_id')
+    .eq('id', user.id)
+    .maybeSingle()
+
+  if (profileError || !profile || !profile.is_active) {
+    redirect('/login?reason=no-profile')
+  }
+
+  const staffRoles = ['admin', 'manager', 'sales', 'accountant']
+  const isStaffViewer = staffRoles.includes(profile.role)
+  let supabase = sessionClient
+  let verifiedCustomerOrder: any = null
+  const isCustomerViewer = !isStaffViewer
+
+  if (!isStaffViewer) {
+    if (profile.role !== 'customer' || !profile.customer_id) redirect('/403')
+
+    const serviceClient = createServiceClient()
+    const { data: ownedOrder, error: ownershipError } = await serviceClient
+      .from('orders')
+      .select('id, order_number, invoice_id, shipping_address, customer_id')
+      .eq('invoice_id', id)
+      .eq('customer_id', profile.customer_id)
+      .maybeSingle()
+
+    if (ownershipError || !ownedOrder) notFound()
+    verifiedCustomerOrder = ownedOrder
+    supabase = serviceClient
+  }
 
   // ★ Load company profile — used in header and signatory
   const company = await getCompanySettings(supabase)
@@ -336,11 +374,14 @@ export default async function InvoicePrintPage({
   }
 
   // ── 2. Order link ───────────────────────────────────────────────
-  const { data: linkedOrder } = await supabase
-    .from('orders')
-    .select('id, order_number, shipping_address')
-    .eq('invoice_id', id)
-    .maybeSingle()
+  const linkedOrderResult = verifiedCustomerOrder
+    ? { data: verifiedCustomerOrder }
+    : await supabase
+        .from('orders')
+        .select('id, order_number, shipping_address')
+        .eq('invoice_id', id)
+        .maybeSingle()
+  const linkedOrder = linkedOrderResult.data
 
   const shippingAddress = (linkedOrder?.shipping_address ?? null) as Record<
     string,
@@ -685,8 +726,13 @@ export default async function InvoicePrintPage({
       ` }} />
 
       <div className="print-hide sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3 shadow-sm">
-        <Link href={`/invoices/${invoice.id}`} className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900">
-          <ArrowLeft className="h-4 w-4" /> Back to Invoice
+        <Link
+          href={isCustomerViewer && linkedOrder?.order_number
+            ? `/account/orders/${linkedOrder.order_number}`
+            : `/invoices/${invoice.id}`}
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900"
+        >
+          <ArrowLeft className="h-4 w-4" /> {isCustomerViewer ? 'Back to Order' : 'Back to Invoice'}
         </Link>
         <PrintButton />
       </div>
@@ -804,6 +850,67 @@ export default async function InvoicePrintPage({
             </tbody>
           </table>
           <table className="tally-table border-t-0"><tbody><tr><td className="border-t-0"><strong>Tax Amount (in words):</strong> &nbsp; {taxText}</td></tr></tbody></table>
+
+          {includePaymentSummary && (
+            <>
+              <table className="tally-table mt-2">
+                <thead>
+                  <tr><th colSpan={4} className="text-left">Payment &amp; Settlement Summary</th></tr>
+                  <tr className="text-center">
+                    <th>Invoice Total</th>
+                    <th>Total Paid</th>
+                    <th>Gold Exchange</th>
+                    <th>Balance Due</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="text-right font-bold">
+                    <td>₹ {fmtMoney(grandTotal)}</td>
+                    <td>₹ {fmtMoney(amountPaid)}</td>
+                    <td>₹ {fmtMoney(totalGoldValue)}</td>
+                    <td>₹ {fmtMoney(balance)}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <table className="tally-table mt-0">
+                <thead>
+                  <tr><th colSpan={4} className="text-left">Payment Details</th></tr>
+                  <tr><th>Date</th><th>Mode</th><th>Reference / Notes</th><th className="text-right">Amount</th></tr>
+                </thead>
+                <tbody>
+                  {activePayments.length === 0 ? (
+                    <tr><td colSpan={4} className="text-center italic">No payments recorded</td></tr>
+                  ) : activePayments.map((payment: any) => (
+                    <tr key={payment.id}>
+                      <td>{fmtDate(payment.payment_date ?? payment.created_at)}</td>
+                      <td>{String(payment.payment_method ?? '—').replace(/_/g, ' ')}</td>
+                      <td>{[payment.reference, payment.notes].filter(Boolean).join(' · ') || '—'}</td>
+                      <td className="text-right">₹ {fmtMoney(payment.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {Array.isArray(goldBuys) && goldBuys.length > 0 && (
+                <table className="tally-table mt-0">
+                  <thead>
+                    <tr><th colSpan={5} className="text-left">Gold Exchange Details</th></tr>
+                    <tr><th>Lot / Reference</th><th>Purity</th><th className="text-right">Gross Weight</th><th className="text-right">Fine Weight</th><th className="text-right">Rate / Gram</th></tr>
+                  </thead>
+                  <tbody>
+                    {goldBuys.map((buy: any) => (
+                      <tr key={buy.id}>
+                        <td>{buy.metal_lots?.lot_number ?? 'Gold exchange'}</td>
+                        <td>{buy.metal_lots?.metal_purities?.code ?? (buy.purity_percent ? `${buy.purity_percent}%` : '—')}</td>
+                        <td className="text-right">{Number(buy.gross_weight_change_g ?? 0).toFixed(3)} g</td>
+                        <td className="text-right">{Number(buy.fine_weight_change_g ?? 0).toFixed(3)} g</td>
+                        <td className="text-right">₹ {fmtMoney(buy.metal_lots?.rate_per_gram ?? 0)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </>
+          )}
 
           <table className="tally-table mt-0">
             <tbody>

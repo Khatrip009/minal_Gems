@@ -149,7 +149,7 @@ function ConfirmPaymentModal({
             label: 'Print receipt',
             onClick: () => {
               window.open(
-                `/invoice-print/${invoiceId}/receipt`,
+                `/invoices/print/${invoiceId}?view=receipt`,
                 '_blank',
                 'noopener,noreferrer',
               )

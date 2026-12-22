@@ -59,7 +59,7 @@ export default async function DashboardOrderDetailPage({
   const hasPayment = ['paid', 'shipped', 'delivered'].includes(order.status)
   const invoiceId = order.invoice_id
   const receiptHref =
-    invoiceId && hasPayment ? `/invoice-print/${invoiceId}/receipt` : null
+    invoiceId && hasPayment ? `/invoices/print/${invoiceId}?view=receipt` : null
 
   const timeline = [
     { key: 'placed_at', label: 'Order placed', value: order.placed_at },
@@ -128,7 +128,7 @@ export default async function DashboardOrderDetailPage({
             </div>
             <div className="flex gap-2">
               <a
-                href={`/invoice-print/${invoiceId}`}
+                href={`/invoices/print/${invoiceId}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 hover:border-slate-500 px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors"
